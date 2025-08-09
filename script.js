@@ -7,10 +7,14 @@ const contrastSlider = document.getElementById("contrast");
 const grayscaleCheckbox = document.getElementById("grayscale");
 const resetBtn = document.getElementById("resetBtn");
 
+const rotationSlider = document.getElementById('rotationSlider');
+const rotationInput = document.getElementById('rotationInput');
+
 let originalImage = null; // acts as the working/base image the filters use
 let preCropComposite = null; // full canvas (with filters) when entering crop mode
 let activeNamedFilter = null; // currently selected named filter (sepia, vintage, etc.)
 let initialFullImage = null; // immutable clone of first loaded image to allow undoing crops
+let currentRotationAngle = 0; // in degrees for arbitrary rotation (non-destructive now)
 
 upload.addEventListener("change", (e) => {
   const file = e.target.files[0];
@@ -35,12 +39,16 @@ upload.addEventListener("change", (e) => {
 
 function renderComposite() {
   if (!originalImage) return;
-  // Start from structural base (originalImage)
-  const base = originalImage;
-  const imageData = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
-  const data = imageData.data;
-
-  // First apply named filter (single selection) if any
+  const angle = currentRotationAngle;
+  let workingImageData;
+  if (angle !== 0) {
+    workingImageData = getRotatedImageData(originalImage, angle);
+  } else {
+    const base = originalImage;
+    workingImageData = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height);
+  }
+  const data = workingImageData.data;
+  // Apply named filter first
   if (activeNamedFilter) {
     for (let i = 0; i < data.length; i += 4) {
       let r = data[i], g = data[i + 1], b = data[i + 2];
@@ -48,14 +56,12 @@ function renderComposite() {
       data[i] = clamp(r); data[i + 1] = clamp(g); data[i + 2] = clamp(b);
     }
   }
-
-  // Then apply adjustment sliders (brightness, contrast, grayscale) non-destructively
-  const brightnessRaw = parseFloat(brightnessSlider.value); // 0..2
-  const contrastRaw = parseFloat(contrastSlider.value);     // 0..2
+  // Adjustments
+  const brightnessRaw = parseFloat(brightnessSlider.value);
+  const contrastRaw = parseFloat(contrastSlider.value);
   const brightnessOffset = (brightnessRaw - 1) * 128;
   const contrastFactor = contrastRaw;
   const grayscale = grayscaleCheckbox.checked;
-
   for (let i = 0; i < data.length; i += 4) {
     let r = data[i]; let g = data[i + 1]; let b = data[i + 2];
     r = (r - 128) * contrastFactor + 128 + brightnessOffset;
@@ -64,7 +70,12 @@ function renderComposite() {
     if (grayscale) { const avg = (r + g + b) / 3; r = g = b = avg; }
     data[i] = clamp(r); data[i + 1] = clamp(g); data[i + 2] = clamp(b);
   }
-  ctx.putImageData(imageData, 0, 0);
+  // Resize canvas if rotation changed dimensions
+  if (canvas.width !== workingImageData.width || canvas.height !== workingImageData.height) {
+    canvas.width = workingImageData.width;
+    canvas.height = workingImageData.height;
+  }
+  ctx.putImageData(workingImageData, 0, 0);
 }
 
 function applyNamedFilterToRGB(r, g, b, type) {
@@ -124,21 +135,19 @@ contrastSlider.addEventListener("input", renderComposite);
 grayscaleCheckbox.addEventListener("change", renderComposite);
 resetBtn.addEventListener("click", () => {
   if (!initialFullImage) return;
-  // Restore original first-loaded image (undo all crops / rotations / filters)
   originalImage = new ImageData(new Uint8ClampedArray(initialFullImage.data), initialFullImage.width, initialFullImage.height);
   canvas.width = originalImage.width;
   canvas.height = originalImage.height;
-  // Reset adjustments & filters
   brightnessSlider.value = 1;
   contrastSlider.value = 1;
   grayscaleCheckbox.checked = false;
   activeNamedFilter = null;
+  currentRotationAngle = 0;
+  rotationSlider && (rotationSlider.value = 0);
+  rotationInput && (rotationInput.value = 0);
   highlightActiveFilterButton();
-  // Clear any crop session state
   isCropMode = false;
-  if (typeof cropModeBtn !== 'undefined') {
-    cropModeBtn.textContent = 'Crop Mode';
-  }
+  if (typeof cropModeBtn !== 'undefined') { cropModeBtn.textContent = 'Crop Mode'; }
   applyCropBtn.disabled = true;
   preCropComposite = null;
   snapshotImageData = null;
@@ -161,64 +170,27 @@ const rotateLeftBtn = document.getElementById("rotateLeftBtn");
 const rotateRightBtn = document.getElementById("rotateRightBtn");
 
 
-rotateLeftBtn.addEventListener("click", () => rotateImageMatrix(-90));
-rotateRightBtn.addEventListener("click", () => rotateImageMatrix(90));
+rotateLeftBtn.addEventListener("click", () => { currentRotationAngle -= 90; normalizeRotation(); renderComposite(); });
+rotateRightBtn.addEventListener("click", () => { currentRotationAngle += 90; normalizeRotation(); renderComposite(); });
+function normalizeRotation(){ currentRotationAngle = ((currentRotationAngle + 180) % 360 + 360) % 360 - 180; rotationSlider.value = currentRotationAngle; rotationInput.value = currentRotationAngle; }
 
-
-function rotateImageMatrix(angleDegrees) {
-  if (!originalImage) return;
-
-  const angle = (angleDegrees * Math.PI) / 180;
+function getRotatedImageData(srcImageData, angleDeg) {
+  const angle = (angleDeg * Math.PI) / 180;
   const cosA = Math.cos(angle);
   const sinA = Math.sin(angle);
-
-  const src = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const srcData = src.data;
-
-  const w = canvas.width;
-  const h = canvas.height;
-
-  // New dimensions to fit rotated image
+  const w = srcImageData.width, h = srcImageData.height;
   const newW = Math.ceil(Math.abs(w * cosA) + Math.abs(h * sinA));
   const newH = Math.ceil(Math.abs(w * sinA) + Math.abs(h * cosA));
-
-  const tempCanvas = document.createElement("canvas");
-  tempCanvas.width = newW;
-  tempCanvas.height = newH;
-  const tempCtx = tempCanvas.getContext("2d");
-  const output = tempCtx.createImageData(newW, newH);
-
-  const cx = w / 2;
-  const cy = h / 2;
-  const ncx = newW / 2;
-  const ncy = newH / 2;
-
-  for (let y = 0; y < newH; y++) {
-    for (let x = 0; x < newW; x++) {
-      // Translate to origin
-      const xt = x - ncx;
-      const yt = y - ncy;
-
-      // Apply inverse rotation to find corresponding source pixel
-      const srcX = Math.round(xt * cosA + yt * sinA + cx);
-      const srcY = Math.round(-xt * sinA + yt * cosA + cy);
-
-      if (srcX >= 0 && srcX < w && srcY >= 0 && srcY < h) {
-        const srcIdx = (srcY * w + srcX) * 4;
-        const dstIdx = (y * newW + x) * 4;
-        output.data[dstIdx] = srcData[srcIdx];
-        output.data[dstIdx + 1] = srcData[srcIdx + 1];
-        output.data[dstIdx + 2] = srcData[srcIdx + 2];
-        output.data[dstIdx + 3] = srcData[srcIdx + 3];
-      }
-    }
-  }
-
-  canvas.width = newW;
-  canvas.height = newH;
-  ctx.putImageData(output, 0, 0);
-  originalImage = ctx.getImageData(0, 0, newW, newH); // structural base
-  renderComposite();
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = newW; offCanvas.height = newH;
+  const octx = offCanvas.getContext('2d');
+  const tmpCanvas = document.createElement('canvas');
+  tmpCanvas.width = w; tmpCanvas.height = h;
+  tmpCanvas.getContext('2d').putImageData(srcImageData, 0, 0);
+  octx.translate(newW / 2, newH / 2);
+  octx.rotate(angle);
+  octx.drawImage(tmpCanvas, -w / 2, -h / 2);
+  return octx.getImageData(0, 0, newW, newH);
 }
 
 
@@ -290,6 +262,13 @@ canvas.addEventListener("mouseup", (e) => {
 
 applyCropBtn.addEventListener("click", () => {
   if (!isCropMode || startX === undefined || endX === undefined) return;
+  // Before cropping, if rotation active, flatten rotation into base
+  if (currentRotationAngle !== 0 && originalImage) {
+    originalImage = getRotatedImageData(originalImage, currentRotationAngle);
+    currentRotationAngle = 0;
+    rotationSlider && (rotationSlider.value = 0);
+    rotationInput && (rotationInput.value = 0);
+  }
   let x = Math.min(startX, endX);
   let y = Math.min(startY, endY);
   let width = Math.abs(endX - startX);
@@ -310,7 +289,7 @@ applyCropBtn.addEventListener("click", () => {
   const finalW = Math.max(1, endXi - startXi);
   const finalH = Math.max(1, endYi - startYi);
 
-  // Crop the base (originalImage) so future filter adjustments stay relative
+  // Crop the base (originalImage)
   if (originalImage) {
     const baseCanvas = document.createElement('canvas');
     baseCanvas.width = originalImage.width;
@@ -318,10 +297,9 @@ applyCropBtn.addEventListener("click", () => {
     const baseCtx = baseCanvas.getContext('2d');
     baseCtx.putImageData(originalImage, 0, 0);
     const baseCropped = baseCtx.getImageData(startXi, startYi, finalW, finalH);
-    originalImage = baseCropped; // new structural base
+    originalImage = baseCropped;
   }
-  canvas.width = finalW;
-  canvas.height = finalH;
+  canvas.width = finalW; canvas.height = finalH;
   renderComposite();
 
   isCropMode = false;
@@ -330,6 +308,21 @@ applyCropBtn.addEventListener("click", () => {
   snapshotImageData = null;
   preCropComposite = null;
   startX = startY = endX = endY = undefined;
+});
+
+rotationSlider?.addEventListener('input', (e) => {
+  const val = parseInt(e.target.value,10);
+  currentRotationAngle = val;
+  rotationInput.value = val;
+  renderComposite();
+});
+rotationInput?.addEventListener('input', (e) => {
+  let val = parseInt(e.target.value,10);
+  if (isNaN(val)) val = 0;
+  val = Math.max(-180, Math.min(180, val));
+  rotationSlider.value = val;
+  currentRotationAngle = val;
+  renderComposite();
 });
 
 
