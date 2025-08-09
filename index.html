@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Lite Image Editor</title>
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+  <div class="container">
+    <h1>Lite Image Editor</h1>
+
+    <input type="file" id="upload" accept="image/*" />
+    <canvas id="canvas"></canvas>
+
+    <div class="controls">
+      <label>Brightness</label>
+      <input type="range" id="brightness" min="0" max="2" step="0.01" value="1" />
+      
+      <label>Contrast</label>
+      <input type="range" id="contrast" min="0" max="3" step="0.01" value="1" />
+      
+      <label><input type="checkbox" id="grayscale" /> Grayscale</label>
+
+      <button id="resetBtn">Reset</button>
+    </div>
+    <div class="filters">
+        <button onclick="applyNamedFilter('sepia')">Sepia</button>
+        <button onclick="applyNamedFilter('vintage')">Vintage</button>
+        <button onclick="applyNamedFilter('invert')">Invert</button>
+        <button onclick="applyNamedFilter('highcontrast')">High Contrast B/W</button>
+        <button id="resetFilterBtn">Reset Filter</button>
+    </div>
+
+  <div class="transform-tools">
+  <h3>Transform</h3>
+  <button id="rotateLeftBtn">Rotate Left</button>
+  <button id="rotateRightBtn">Rotate Right</button>
+  <button id="cropModeBtn">Crop Mode</button>
+  <button id="applyCropBtn" disabled>Apply Crop</button>
+  </div>
+
+
+  </div>
+  <script src="script.js"></script>
+</body>
+</html>
