@@ -9,6 +9,11 @@ const resetBtn = document.getElementById("resetBtn");
 
 const rotationSlider = document.getElementById('rotationSlider');
 const rotationInput = document.getElementById('rotationInput');
+// New adjustment controls
+const exposureSlider = document.getElementById('exposure');
+const saturationSlider = document.getElementById('saturation');
+const temperatureSlider = document.getElementById('temperature');
+const sharpnessSlider = document.getElementById('sharpness');
 
 // Blur radius control (for Blur filter)
 const blurRadiusSlider = document.getElementById('blurRadius');
@@ -172,7 +177,28 @@ function applyBlurToImageData(imageData, radius = 2) {
   return imageData;
 }
 
-// Update renderComposite to handle blur as a named filter requiring neighborhood
+// Unsharp Mask for sharpening: out = src + amount * (src - blur(src))
+function applyUnsharpMask(imageData, amount = 0.5, radius = 1) {
+  if (amount <= 0) return imageData;
+  const { width: w, height: h, data } = imageData;
+  // snapshot source
+  const src = new Uint8ClampedArray(data);
+  // blurred copy
+  const blurred = new ImageData(new Uint8ClampedArray(src), w, h);
+  applyBlurToImageData(blurred, Math.max(1, Math.floor(radius)));
+  const bd = blurred.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = src[i], g = src[i + 1], b = src[i + 2];
+    const rb = bd[i], gb = bd[i + 1], bb = bd[i + 2];
+    data[i]     = clamp(r + amount * (r - rb));
+    data[i + 1] = clamp(g + amount * (g - gb));
+    data[i + 2] = clamp(b + amount * (b - bb));
+    // preserve alpha
+  }
+  return imageData;
+}
+
+// Update renderComposite to handle blur and new adjustments
 const _renderCompositeCore = renderComposite;
 renderComposite = function(){
   if (!originalImage) return;
@@ -180,13 +206,11 @@ renderComposite = function(){
   let working = (angle !== 0) ? getRotatedImageData(originalImage, angle)
                               : new ImageData(new Uint8ClampedArray(originalImage.data), originalImage.width, originalImage.height);
   if (activeNamedFilter === 'blur') {
-    // Apply blur with user-selected radius (default stronger for prominence)
     const radius = blurRadiusSlider ? parseInt(blurRadiusSlider.value, 10) || 0 : 2;
     if (radius > 0) {
       working = applyBlurToImageData(working, radius);
     }
   } else if (activeNamedFilter) {
-    // per-pixel filters
     const d = working.data;
     for (let i = 0; i < d.length; i += 4) {
       let r = d[i], g = d[i + 1], b = d[i + 2];
@@ -194,21 +218,47 @@ renderComposite = function(){
       d[i] = clamp(r); d[i + 1] = clamp(g); d[i + 2] = clamp(b);
     }
   }
-  // Now apply adjustments on top
+
+  // Apply adjustments (exposure, temperature, saturation, brightness, contrast, grayscale)
   const d2 = working.data;
+  const exposure = parseFloat(exposureSlider?.value ?? 1) || 1; // scale multiply
+  const sat = parseFloat(saturationSlider?.value ?? 1) || 1;    // 0..2
+  const tempNorm = (parseFloat(temperatureSlider?.value ?? 0) || 0) / 100; // -1..1
   const brightnessRaw = parseFloat(brightnessSlider.value);
   const contrastRaw = parseFloat(contrastSlider.value);
   const brightnessOffset = (brightnessRaw - 1) * 128;
   const contrastFactor = contrastRaw;
   const grayscale = grayscaleCheckbox.checked;
+  const rScale = 1 + 0.1 * tempNorm; // +/-10% on red
+  const gScale = 1 + 0.02 * tempNorm; // subtle on green
+  const bScale = 1 - 0.1 * tempNorm; // inverse on blue
   for (let i = 0; i < d2.length; i += 4) {
     let r = d2[i]; let g = d2[i + 1]; let b = d2[i + 2];
+    // exposure
+    r *= exposure; g *= exposure; b *= exposure;
+    // temperature
+    r *= rScale; g *= gScale; b *= bScale;
+    // saturation via luma lerp
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = luma + (r - luma) * sat;
+    g = luma + (g - luma) * sat;
+    b = luma + (b - luma) * sat;
+    // contrast + brightness centered at 128
     r = (r - 128) * contrastFactor + 128 + brightnessOffset;
     g = (g - 128) * contrastFactor + 128 + brightnessOffset;
     b = (b - 128) * contrastFactor + 128 + brightnessOffset;
+    // grayscale last
     if (grayscale) { const avg = (r + g + b) / 3; r = g = b = avg; }
     d2[i] = clamp(r); d2[i + 1] = clamp(g); d2[i + 2] = clamp(b);
   }
+
+  // Sharpness (Unsharp Mask) at the end
+  const sharpAmt = parseFloat(sharpnessSlider?.value ?? 0) || 0;
+  if (sharpAmt > 0.001) {
+    // use a small radius for detail, scale by amount slider
+    working = applyUnsharpMask(working, sharpAmt, 1);
+  }
+
   // Commit to canvas
   if (canvas.width !== working.width || canvas.height !== working.height) { canvas.width = working.width; canvas.height = working.height; }
   ctx.putImageData(working, 0, 0);
@@ -261,14 +311,25 @@ function clamp(value) {
 // Event Listeners
 brightnessSlider.addEventListener("input", renderComposite);
 contrastSlider.addEventListener("input", renderComposite);
+// New adjustment listeners
+exposureSlider?.addEventListener('input', renderComposite);
+saturationSlider?.addEventListener('input', renderComposite);
+temperatureSlider?.addEventListener('input', renderComposite);
+sharpnessSlider?.addEventListener('input', renderComposite);
+
 grayscaleCheckbox.addEventListener("change", renderComposite);
 resetBtn.addEventListener("click", () => {
   if (!initialFullImage) return;
   originalImage = new ImageData(new Uint8ClampedArray(initialFullImage.data), initialFullImage.width, initialFullImage.height);
   canvas.width = originalImage.width;
   canvas.height = originalImage.height;
+  // reset adjustments
+  exposureSlider && (exposureSlider.value = 1);
   brightnessSlider.value = 1;
   contrastSlider.value = 1;
+  saturationSlider && (saturationSlider.value = 1);
+  temperatureSlider && (temperatureSlider.value = 0);
+  sharpnessSlider && (sharpnessSlider.value = 0);
   grayscaleCheckbox.checked = false;
   activeNamedFilter = null;
   // Reset and disable blur control
