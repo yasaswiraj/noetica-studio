@@ -10,6 +10,16 @@ const resetBtn = document.getElementById("resetBtn");
 const rotationSlider = document.getElementById('rotationSlider');
 const rotationInput = document.getElementById('rotationInput');
 
+// Blur radius control (for Blur filter)
+const blurRadiusSlider = document.getElementById('blurRadius');
+
+// Zoom state
+let zoomScale = 1;
+const zoomSlider = document.getElementById('zoomSlider');
+const zoomInBtn = document.getElementById('zoomInBtn');
+const zoomOutBtn = document.getElementById('zoomOutBtn');
+const zoomFitBtn = document.getElementById('zoomFitBtn');
+
 let originalImage = null; // acts as the working/base image the filters use
 let preCropComposite = null; // full canvas (with filters) when entering crop mode
 let activeNamedFilter = null; // currently selected named filter (sepia, vintage, etc.)
@@ -70,12 +80,15 @@ function renderComposite() {
     if (grayscale) { const avg = (r + g + b) / 3; r = g = b = avg; }
     data[i] = clamp(r); data[i + 1] = clamp(g); data[i + 2] = clamp(b);
   }
-  // Resize canvas if rotation changed dimensions
+  // Resize canvas if rotation changed dimensions WITHOUT forcing parent layout relayout
   if (canvas.width !== workingImageData.width || canvas.height !== workingImageData.height) {
+    // Keep wrapper stable: only set canvas width/height attributes (bitmap size) and avoid parent size thrash
     canvas.width = workingImageData.width;
     canvas.height = workingImageData.height;
   }
   ctx.putImageData(workingImageData, 0, 0);
+  // Reapply zoom transform to keep visual scaling consistent
+  applyZoom();
 }
 
 function applyNamedFilterToRGB(r, g, b, type) {
@@ -88,14 +101,130 @@ function applyNamedFilterToRGB(r, g, b, type) {
       return [255 - r, 255 - g, 255 - b];
     case 'highcontrast':
       const avg = (r + g + b) / 3; const bw = avg > 127 ? 255 : 0; return [bw, bw, bw];
+    // Blur handled separately since it needs neighborhood; fallthrough to default for per-pixel path
     default:
       return [r, g, b];
   }
 }
 
+function applyBlurToImageData(imageData, radius = 2) {
+  // Simple box blur; for speed, do separable blur
+  const { width: w, height: h, data } = imageData;
+  const src = new Uint8ClampedArray(data);
+  const tmp = new Uint8ClampedArray(data.length);
+  const r = Math.max(1, Math.floor(radius));
+  const kernelSize = 2 * r + 1;
+
+  // Horizontal pass
+  for (let y = 0; y < h; y++) {
+    let sumR = 0, sumG = 0, sumB = 0, sumA = 0;
+    const row = y * w;
+    // initialize window
+    for (let x = -r; x <= r; x++) {
+      const xi = Math.min(w - 1, Math.max(0, x));
+      const idx = (row + xi) * 4;
+      sumR += src[idx]; sumG += src[idx + 1]; sumB += src[idx + 2]; sumA += src[idx + 3];
+    }
+    for (let x = 0; x < w; x++) {
+      const outIdx = (row + x) * 4;
+      tmp[outIdx] = sumR / kernelSize;
+      tmp[outIdx + 1] = sumG / kernelSize;
+      tmp[outIdx + 2] = sumB / kernelSize;
+      tmp[outIdx + 3] = sumA / kernelSize;
+      // slide window
+      const xOut = Math.max(0, x - r);
+      const xIn = Math.min(w - 1, x + r + 1);
+      const idxOut = (row + xOut) * 4;
+      const idxIn = (row + xIn) * 4;
+      sumR += src[idxIn] - src[idxOut];
+      sumG += src[idxIn + 1] - src[idxOut + 1];
+      sumB += src[idxIn + 2] - src[idxOut + 2];
+      sumA += src[idxIn + 3] - src[idxOut + 3];
+    }
+  }
+
+  // Vertical pass
+  for (let x = 0; x < w; x++) {
+    let sumR = 0, sumG = 0, sumB = 0, sumA = 0;
+    // initialize window
+    for (let y = -r; y <= r; y++) {
+      const yi = Math.min(h - 1, Math.max(0, y));
+      const idx = (yi * w + x) * 4;
+      sumR += tmp[idx]; sumG += tmp[idx + 1]; sumB += tmp[idx + 2]; sumA += tmp[idx + 3];
+    }
+    for (let y = 0; y < h; y++) {
+      const outIdx = (y * w + x) * 4;
+      data[outIdx] = sumR / kernelSize;
+      data[outIdx + 1] = sumG / kernelSize;
+      data[outIdx + 2] = sumB / kernelSize;
+      data[outIdx + 3] = sumA / kernelSize;
+      // slide window
+      const yOut = Math.max(0, y - r);
+      const yIn = Math.min(h - 1, y + r + 1);
+      const idxOut = (yOut * w + x) * 4;
+      const idxIn = (yIn * w + x) * 4;
+      sumR += tmp[idxIn] - tmp[idxOut];
+      sumG += tmp[idxIn + 1] - tmp[idxOut + 1];
+      sumB += tmp[idxIn + 2] - tmp[idxOut + 2];
+      sumA += tmp[idxIn + 3] - tmp[idxOut + 3];
+    }
+  }
+  return imageData;
+}
+
+// Update renderComposite to handle blur as a named filter requiring neighborhood
+const _renderCompositeCore = renderComposite;
+renderComposite = function(){
+  if (!originalImage) return;
+  const angle = currentRotationAngle;
+  let working = (angle !== 0) ? getRotatedImageData(originalImage, angle)
+                              : new ImageData(new Uint8ClampedArray(originalImage.data), originalImage.width, originalImage.height);
+  if (activeNamedFilter === 'blur') {
+    // Apply blur with user-selected radius (default stronger for prominence)
+    const radius = blurRadiusSlider ? parseInt(blurRadiusSlider.value, 10) || 0 : 2;
+    if (radius > 0) {
+      working = applyBlurToImageData(working, radius);
+    }
+  } else if (activeNamedFilter) {
+    // per-pixel filters
+    const d = working.data;
+    for (let i = 0; i < d.length; i += 4) {
+      let r = d[i], g = d[i + 1], b = d[i + 2];
+      [r, g, b] = applyNamedFilterToRGB(r, g, b, activeNamedFilter);
+      d[i] = clamp(r); d[i + 1] = clamp(g); d[i + 2] = clamp(b);
+    }
+  }
+  // Now apply adjustments on top
+  const d2 = working.data;
+  const brightnessRaw = parseFloat(brightnessSlider.value);
+  const contrastRaw = parseFloat(contrastSlider.value);
+  const brightnessOffset = (brightnessRaw - 1) * 128;
+  const contrastFactor = contrastRaw;
+  const grayscale = grayscaleCheckbox.checked;
+  for (let i = 0; i < d2.length; i += 4) {
+    let r = d2[i]; let g = d2[i + 1]; let b = d2[i + 2];
+    r = (r - 128) * contrastFactor + 128 + brightnessOffset;
+    g = (g - 128) * contrastFactor + 128 + brightnessOffset;
+    b = (b - 128) * contrastFactor + 128 + brightnessOffset;
+    if (grayscale) { const avg = (r + g + b) / 3; r = g = b = avg; }
+    d2[i] = clamp(r); d2[i + 1] = clamp(g); d2[i + 2] = clamp(b);
+  }
+  // Commit to canvas
+  if (canvas.width !== working.width || canvas.height !== working.height) { canvas.width = working.width; canvas.height = working.height; }
+  ctx.putImageData(working, 0, 0);
+  applyZoom();
+}
+
 function applyNamedFilter(type) {
   if (!originalImage) return;
   activeNamedFilter = type; // set active filter only (no stacking)
+  // Enable blur radius control only for blur filter
+  if (blurRadiusSlider) {
+    blurRadiusSlider.disabled = type !== 'blur';
+    if (type === 'blur' && (!blurRadiusSlider.value || parseInt(blurRadiusSlider.value,10) === 0)) {
+      blurRadiusSlider.value = '8';
+    }
+  }
   highlightActiveFilterButton();
   renderComposite();
 }
@@ -142,6 +271,8 @@ resetBtn.addEventListener("click", () => {
   contrastSlider.value = 1;
   grayscaleCheckbox.checked = false;
   activeNamedFilter = null;
+  // Reset and disable blur control
+  if (blurRadiusSlider) { blurRadiusSlider.value = '8'; blurRadiusSlider.disabled = true; }
   currentRotationAngle = 0;
   rotationSlider && (rotationSlider.value = 0);
   rotationInput && (rotationInput.value = 0);
@@ -160,10 +291,18 @@ const resetFilterBtn = document.getElementById('resetFilterBtn');
 if (resetFilterBtn) {
   resetFilterBtn.addEventListener('click', () => {
     activeNamedFilter = null;
+    if (blurRadiusSlider) blurRadiusSlider.disabled = true;
     highlightActiveFilterButton();
     renderComposite();
   });
 }
+
+// When adjusting blur radius, re-render if blur is active
+blurRadiusSlider?.addEventListener('input', () => {
+  if (activeNamedFilter === 'blur') {
+    renderComposite();
+  }
+});
 
 
 const rotateLeftBtn = document.getElementById("rotateLeftBtn");
@@ -324,5 +463,59 @@ rotationInput?.addEventListener('input', (e) => {
   currentRotationAngle = val;
   renderComposite();
 });
+
+
+const downloadBtn = document.getElementById('downloadBtn');
+if (downloadBtn) {
+  downloadBtn.addEventListener('click', () => {
+    // Ensure canvas shows current composite
+    renderComposite();
+    const link = document.createElement('a');
+    link.download = 'edited-image.png';
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  });
+}
+
+// Zoom feature implementation
+function applyZoom() {
+  const wrap = document.querySelector('.canvas-wrap');
+  if (!wrap) return;
+  canvas.style.transformOrigin = 'center center';
+  canvas.style.transform = `scale(${zoomScale})`;
+}
+
+function zoomTo(value){
+  zoomScale = Math.max(0.1, Math.min(4, value));
+  if (zoomSlider) zoomSlider.value = String(zoomScale);
+  applyZoom();
+}
+
+zoomSlider?.addEventListener('input', (e) => {
+  zoomTo(parseFloat(e.target.value));
+});
+zoomInBtn?.addEventListener('click', () => { zoomTo(zoomScale + 0.1); });
+zoomOutBtn?.addEventListener('click', () => { zoomTo(zoomScale - 0.1); });
+zoomFitBtn?.addEventListener('click', () => {
+  // Fit canvas inside canvas-wrap
+  const wrap = document.querySelector('.canvas-wrap');
+  if (!wrap || !canvas.width || !canvas.height) return;
+  const availableW = wrap.clientWidth - 16; // padding safety
+  const availableH = wrap.clientHeight - 16;
+  const scaleW = availableW / canvas.width;
+  const scaleH = availableH / canvas.height;
+  const scale = Math.min(4, Math.max(0.1, Math.min(scaleW, scaleH)));
+  zoomTo(scale);
+});
+
+// Ensure zoom reapplied after each render (canvas size can change on rotation)
+const _origRenderComposite = renderComposite;
+renderComposite = function(){
+  // call original pipeline
+  try { _origRenderComposite(); } finally { applyZoom(); }
+}
+
+// Initialize zoom at 1 on first load
+window.addEventListener('load', () => applyZoom());
 
 
