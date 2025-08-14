@@ -43,8 +43,16 @@ canvas{ display:block; background:#1a1b1e; will-change: transform; }
 
 /* Side panel */
 .sidepanel{ width: 360px; background: var(--panel); border-left:1px solid var(--outline); padding: 12px 14px; overflow:auto; }
-.panel-section{ background: var(--panel-alt); border:1px solid var(--outline); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-.panel-section h3{ margin: 0 0 10px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing:.8px; }
+.panel-section{ background: var(--panel-alt); border:1px solid var(--outline); border-radius: 8px; padding: 0; margin-bottom: 12px; overflow:hidden; }
+.panel-section summary{ list-style:none; cursor:pointer; padding:10px 12px; user-select:none; display:flex; align-items:center; gap:6px; font-size:13px; letter-spacing:.8px; text-transform:uppercase; color:var(--muted); }
+.panel-section summary::-webkit-details-marker{ display:none; }
+.panel-section summary:before{ content:'▸'; font-size:10px; transform:rotate(0deg); transition: transform .18s ease; }
+.panel-section[open] summary:before{ transform:rotate(90deg); }
+.panel-body{ padding: 4px 12px 12px; }
+.panel-section summary:hover{ background:#292b30; color: var(--text); }
+
+/* Adjust original h3 removal (no longer used) */
+.panel-section h3{ display:none; }
 .control-row{ display:flex; align-items:center; justify-content:space-between; gap: 10px; padding: 6px 0; }
 .control-row input[type=range]{ flex:1; }
 .checkbox-row{ display:flex; align-items:center; gap:8px; color: var(--text); }

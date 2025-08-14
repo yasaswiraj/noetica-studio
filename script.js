@@ -6,14 +6,14 @@ const brightnessSlider = document.getElementById("brightness");
 const contrastSlider = document.getElementById("contrast");
 const grayscaleCheckbox = document.getElementById("grayscale");
 const resetBtn = document.getElementById("resetBtn");
-
-const rotationSlider = document.getElementById('rotationSlider');
-const rotationInput = document.getElementById('rotationInput');
-// New adjustment controls
+// Re-added adjustment slider references
 const exposureSlider = document.getElementById('exposure');
 const saturationSlider = document.getElementById('saturation');
 const temperatureSlider = document.getElementById('temperature');
 const sharpnessSlider = document.getElementById('sharpness');
+
+// New feature controls
+const histStretchCheckbox = document.getElementById('histStretch');
 
 // Blur radius control (for Blur filter)
 const blurRadiusSlider = document.getElementById('blurRadius');
@@ -177,23 +177,27 @@ function applyBlurToImageData(imageData, radius = 2) {
   return imageData;
 }
 
-// Unsharp Mask for sharpening: out = src + amount * (src - blur(src))
-function applyUnsharpMask(imageData, amount = 0.5, radius = 1) {
-  if (amount <= 0) return imageData;
-  const { width: w, height: h, data } = imageData;
-  // snapshot source
+// Laplacian sharpen function
+function applyLaplacianSharpen(imageData, amount=1){
+  if(amount<=0) return imageData;
+  const {width:w,height:h,data} = imageData;
   const src = new Uint8ClampedArray(data);
-  // blurred copy
-  const blurred = new ImageData(new Uint8ClampedArray(src), w, h);
-  applyBlurToImageData(blurred, Math.max(1, Math.floor(radius)));
-  const bd = blurred.data;
-  for (let i = 0; i < data.length; i += 4) {
-    const r = src[i], g = src[i + 1], b = src[i + 2];
-    const rb = bd[i], gb = bd[i + 1], bb = bd[i + 2];
-    data[i]     = clamp(r + amount * (r - rb));
-    data[i + 1] = clamp(g + amount * (g - gb));
-    data[i + 2] = clamp(b + amount * (b - bb));
-    // preserve alpha
+  const kernel = [0,-1,0,-1,4,-1,0,-1,0];
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let sumR=0,sumG=0,sumB=0,ki=0;
+      for(let ky=-1;ky<=1;ky++){
+        for(let kx=-1;kx<=1;kx++){
+          const idx = ((y+ky)*w + (x+kx))*4;
+            const k = kernel[ki++];
+            sumR += src[idx]*k; sumG += src[idx+1]*k; sumB += src[idx+2]*k;
+        }
+      }
+      const o = (y*w + x)*4;
+      data[o]   = clamp(src[o]   + amount*sumR);
+      data[o+1] = clamp(src[o+1] + amount*sumG);
+      data[o+2] = clamp(src[o+2] + amount*sumB);
+    }
   }
   return imageData;
 }
@@ -206,7 +210,9 @@ renderComposite = function(){
   let working = (angle !== 0) ? getRotatedImageData(originalImage, angle)
                               : new ImageData(new Uint8ClampedArray(originalImage.data), originalImage.width, originalImage.height);
   if (activeNamedFilter === 'blur') {
-    const radius = blurRadiusSlider ? parseInt(blurRadiusSlider.value, 10) || 0 : 2;
+    const raw = blurRadiusSlider ? parseInt(blurRadiusSlider.value, 10) || 0 : 0;
+    // Non-linear mapping: quadratic scale up to radius ~ (raw^2)/250 + raw/5 (cap to 150)
+    let radius = raw <= 0 ? 0 : Math.min(150, Math.round(raw*0.2 + (raw*raw)/250));
     if (radius > 0) {
       working = applyBlurToImageData(working, radius);
     }
@@ -252,16 +258,28 @@ renderComposite = function(){
     d2[i] = clamp(r); d2[i + 1] = clamp(g); d2[i + 2] = clamp(b);
   }
 
-  // Sharpness (Unsharp Mask) at the end
-  const sharpAmt = parseFloat(sharpnessSlider?.value ?? 0) || 0;
-  if (sharpAmt > 0.001) {
-    // use a small radius for detail, scale by amount slider
-    working = applyUnsharpMask(working, sharpAmt, 1);
-  }
-
   // Commit to canvas
   if (canvas.width !== working.width || canvas.height !== working.height) { canvas.width = working.width; canvas.height = working.height; }
   ctx.putImageData(working, 0, 0);
+  applyZoom();
+}
+
+// Extend pipeline after definition of renderComposite with post passes
+const __baseRender = renderComposite;
+renderComposite = function(){
+  __baseRender();
+  if(!originalImage) return;
+  // Post passes operate on current canvas pixels
+  let imgData = ctx.getImageData(0,0,canvas.width,canvas.height);
+  let changed=false;
+  if(histStretchCheckbox?.checked){
+    histogramStretchRGB(imgData); changed=true;
+  }
+  const sharpAmt = parseFloat(sharpnessSlider?.value||'0')||0;
+  if(sharpAmt>0){ applyLaplacianSharpen(imgData, sharpAmt); changed=true; }
+  if(changed){
+    ctx.putImageData(imgData,0,0);
+  }
   applyZoom();
 }
 
@@ -527,46 +545,81 @@ rotationInput?.addEventListener('input', (e) => {
 
 
 const downloadBtn = document.getElementById('downloadBtn');
+const exportFormatSelect = document.getElementById('exportFormat');
+const exportQualitySlider = document.getElementById('exportQuality');
+const qualityRow = document.getElementById('qualityRow');
+
+// Histogram stretch and Laplacian sharpen functions
+function histogramStretchRGB(imageData){
+  const d = imageData.data;
+  let rMin=255,gMin=255,bMin=255,rMax=0,gMax=0,bMax=0;
+  for(let i=0;i<d.length;i+=4){
+    const r=d[i],g=d[i+1],b=d[i+2];
+    if(r<rMin)rMin=r; if(r>rMax)rMax=r;
+    if(g<gMin)gMin=g; if(g>gMax)gMax=g;
+    if(b<bMin)bMin=b; if(b>bMax)bMax=b;
+  }
+  const rRange = Math.max(1,rMax-rMin);
+  const gRange = Math.max(1,gMax-gMin);
+  const bRange = Math.max(1,bMax-bMin);
+  for(let i=0;i<d.length;i+=4){
+    d[i]   = ((d[i]-rMin)*255)/rRange;
+    d[i+1] = ((d[i+1]-gMin)*255)/gRange;
+    d[i+2] = ((d[i+2]-bMin)*255)/bRange;
+  }
+  return imageData;
+}
+function applyLaplacianSharpen(imageData, amount=1){
+  if(amount<=0) return imageData;
+  const {width:w,height:h,data} = imageData;
+  const src = new Uint8ClampedArray(data);
+  const kernel = [0,-1,0,-1,4,-1,0,-1,0];
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let sumR=0,sumG=0,sumB=0,ki=0;
+      for(let ky=-1;ky<=1;ky++){
+        for(let kx=-1;kx<=1;kx++){
+          const idx = ((y+ky)*w + (x+kx))*4;
+            const k = kernel[ki++];
+            sumR += src[idx]*k; sumG += src[idx+1]*k; sumB += src[idx+2]*k;
+        }
+      }
+      const o = (y*w + x)*4;
+      data[o]   = clamp(src[o]   + amount*sumR);
+      data[o+1] = clamp(src[o+1] + amount*sumG);
+      data[o+2] = clamp(src[o+2] + amount*sumB);
+    }
+  }
+  return imageData;
+}
+
+// Event listeners for new controls
+histStretchCheckbox?.addEventListener('change', renderComposite);
+
 if (downloadBtn) {
   downloadBtn.addEventListener('click', () => {
-    // Ensure canvas shows current composite
     renderComposite();
+    const fmt = exportFormatSelect?.value || 'png';
+    let mime = 'image/png';
+    if(fmt==='jpeg') mime='image/jpeg';
+    else if(fmt==='webp') mime='image/webp';
+    const quality = (!exportQualitySlider?.disabled && exportQualitySlider?.value) ? parseFloat(exportQualitySlider.value) : 0.92;
+    let dataURL;
+    if(mime==='image/png') {
+      dataURL = canvas.toDataURL(mime);
+    } else {
+      dataURL = canvas.toDataURL(mime, quality);
+    }
     const link = document.createElement('a');
-    link.download = 'edited-image.png';
-    link.href = canvas.toDataURL('image/png');
+    link.download = `edited-image.${fmt}`;
+    link.href = dataURL;
     link.click();
   });
 }
-
-// Zoom feature implementation
-function applyZoom() {
-  const wrap = document.querySelector('.canvas-wrap');
-  if (!wrap) return;
-  canvas.style.transformOrigin = 'center center';
-  canvas.style.transform = `scale(${zoomScale})`;
-}
-
-function zoomTo(value){
-  zoomScale = Math.max(0.1, Math.min(4, value));
-  if (zoomSlider) zoomSlider.value = String(zoomScale);
-  applyZoom();
-}
-
-zoomSlider?.addEventListener('input', (e) => {
-  zoomTo(parseFloat(e.target.value));
-});
-zoomInBtn?.addEventListener('click', () => { zoomTo(zoomScale + 0.1); });
-zoomOutBtn?.addEventListener('click', () => { zoomTo(zoomScale - 0.1); });
-zoomFitBtn?.addEventListener('click', () => {
-  // Fit canvas inside canvas-wrap
-  const wrap = document.querySelector('.canvas-wrap');
-  if (!wrap || !canvas.width || !canvas.height) return;
-  const availableW = wrap.clientWidth - 16; // padding safety
-  const availableH = wrap.clientHeight - 16;
-  const scaleW = availableW / canvas.width;
-  const scaleH = availableH / canvas.height;
-  const scale = Math.min(4, Math.max(0.1, Math.min(scaleW, scaleH)));
-  zoomTo(scale);
+exportFormatSelect?.addEventListener('change', ()=>{
+  const fmt = exportFormatSelect.value;
+  const lossy = (fmt==='jpeg'||fmt==='webp');
+  exportQualitySlider.disabled = !lossy;
 });
 
 // Ensure zoom reapplied after each render (canvas size can change on rotation)
@@ -576,7 +629,78 @@ renderComposite = function(){
   try { _origRenderComposite(); } finally { applyZoom(); }
 }
 
+// Add (or restore) zoom helpers if missing
+if (typeof applyZoom === 'undefined') {
+  function applyZoom(){
+    const wrap = document.querySelector('.canvas-wrap');
+    if(!wrap) return;
+    canvas.style.transformOrigin = 'center center';
+    canvas.style.transform = `scale(${zoomScale})`;
+  }
+  function zoomTo(value){
+    zoomScale = Math.max(0.1, Math.min(4, value));
+    if(zoomSlider) zoomSlider.value = String(zoomScale);
+    applyZoom();
+  }
+  // Event listeners
+  zoomSlider?.addEventListener('input', e => zoomTo(parseFloat(e.target.value)));
+  zoomInBtn?.addEventListener('click', () => zoomTo(zoomScale + 0.1));
+  zoomOutBtn?.addEventListener('click', () => zoomTo(zoomScale - 0.1));
+  zoomFitBtn?.addEventListener('click', () => {
+    const wrap = document.querySelector('.canvas-wrap');
+    if(!wrap || !canvas.width || !canvas.height) return;
+    const availableW = wrap.clientWidth - 16;
+    const availableH = wrap.clientHeight - 16;
+    const scale = Math.min(4, Math.max(0.1, Math.min(availableW / canvas.width, availableH / canvas.height)));
+    zoomTo(scale);
+  });
+  window.addEventListener('load', () => applyZoom());
+}
+
 // Initialize zoom at 1 on first load
-window.addEventListener('load', () => applyZoom());
+window.addEventListener('load', () => { applyZoom(); drawHistogram(); });
+
+function drawHistogram(){
+  const hCanvas = document.getElementById('histogramCanvas');
+  if(!hCanvas || !canvas.width || !canvas.height) return;
+  const hctx = hCanvas.getContext('2d');
+  const w = canvas.width, h = canvas.height;
+  const imgData = ctx.getImageData(0,0,w,h);
+  const data = imgData.data;
+  const binsR = new Uint32Array(256);
+  const binsG = new Uint32Array(256);
+  const binsB = new Uint32Array(256);
+  for(let i=0;i<data.length;i+=4){
+    binsR[data[i]]++;
+    binsG[data[i+1]]++;
+    binsB[data[i+2]]++;
+  }
+  // find max
+  let maxCount = 0;
+  for(let i=0;i<256;i++){
+    if(binsR[i]>maxCount) maxCount=binsR[i];
+    if(binsG[i]>maxCount) maxCount=binsG[i];
+    if(binsB[i]>maxCount) maxCount=binsB[i];
+  }
+  hctx.clearRect(0,0,hCanvas.width,hCanvas.height);
+  const scaleY = (hCanvas.height-4)/maxCount;
+  for(let x=0;x<256;x++){
+    const rH = binsR[x]*scaleY;
+    const gH = binsG[x]*scaleY;
+    const bH = binsB[x]*scaleY;
+    // draw stacked or overlaid with transparency
+    hctx.globalAlpha = 0.5; hctx.fillStyle = '#f44'; hctx.fillRect(x, hCanvas.height - rH, 1, rH);
+    hctx.globalAlpha = 0.5; hctx.fillStyle = '#4f4'; hctx.fillRect(x, hCanvas.height - gH, 1, gH);
+    hctx.globalAlpha = 0.5; hctx.fillStyle = '#44f'; hctx.fillRect(x, hCanvas.height - bH, 1, bH);
+  }
+  hctx.globalAlpha = 1;
+}
+
+// After any composite updates, also update histogram
+const _renderWithHist = renderComposite;
+renderComposite = function(){
+  _renderWithHist();
+  drawHistogram();
+}
 
 

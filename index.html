@@ -26,82 +26,116 @@
       </div>
     </section>
     <aside class="sidepanel">
-      <div class="panel-section">
-        <h3>Adjustments</h3>
-        <!-- New controls -->
-        <div class="control-row">
-          <label for="exposure">Exposure</label>
-          <input type="range" id="exposure" min="0.5" max="2" step="0.01" value="1" />
+      <details class="panel-section" open>
+        <summary>Adjustments</summary>
+        <div class="panel-body">
+          <!-- New controls -->
+          <div class="control-row">
+            <label for="exposure">Exposure</label>
+            <input type="range" id="exposure" min="0.5" max="2" step="0.01" value="1" />
+          </div>
+          <div class="control-row">
+            <label for="brightness">Brightness</label>
+            <input type="range" id="brightness" min="0" max="2" step="0.01" value="1" />
+          </div>
+          <div class="control-row">
+            <label for="contrast">Contrast</label>
+            <input type="range" id="contrast" min="0" max="3" step="0.01" value="1" />
+          </div>
+          <div class="control-row">
+            <label for="saturation">Saturation</label>
+            <input type="range" id="saturation" min="0" max="2" step="0.01" value="1" />
+          </div>
+            <div class="control-row">
+              <label for="temperature">Temperature</label>
+              <input type="range" id="temperature" min="-100" max="100" step="1" value="0" />
+            </div>
+            <div class="control-row">
+              <label for="sharpness">Sharpness</label>
+              <input type="range" id="sharpness" min="0" max="2" step="0.05" value="0" />
+            </div>
+            <label class="checkbox-row"><input type="checkbox" id="grayscale" /> Grayscale</label>
+            <label class="checkbox-row"><input type="checkbox" id="histStretch" /> Histogram Stretch</label>
         </div>
-        <div class="control-row">
-          <label for="brightness">Brightness</label>
-          <input type="range" id="brightness" min="0" max="2" step="0.01" value="1" />
-        </div>
-        <div class="control-row">
-          <label for="contrast">Contrast</label>
-          <input type="range" id="contrast" min="0" max="3" step="0.01" value="1" />
-        </div>
-        <div class="control-row">
-          <label for="saturation">Saturation</label>
-          <input type="range" id="saturation" min="0" max="2" step="0.01" value="1" />
-        </div>
-        <div class="control-row">
-          <label for="temperature">Temperature</label>
-          <input type="range" id="temperature" min="-100" max="100" step="1" value="0" />
-        </div>
-        <div class="control-row">
-          <label for="sharpness">Sharpness</label>
-          <input type="range" id="sharpness" min="0" max="2" step="0.05" value="0" />
-        </div>
-        <label class="checkbox-row"><input type="checkbox" id="grayscale" /> Grayscale</label>
-      </div>
+      </details>
 
-      <div class="panel-section">
-        <h3>Filters</h3>
-        <div class="filters">
-          <button onclick="applyNamedFilter('sepia')" class="btn">Sepia</button>
-          <button onclick="applyNamedFilter('vintage')" class="btn">Vintage</button>
-          <button onclick="applyNamedFilter('invert')" class="btn">Invert</button>
-          <button onclick="applyNamedFilter('highcontrast')" class="btn">High Contrast B/W</button>
-          <button onclick="applyNamedFilter('blur')" class="btn">Blur</button>
-          <button id="resetFilterBtn" class="btn subtle">Reset Filter</button>
+      <details class="panel-section" open>
+        <summary>Histogram</summary>
+        <div class="panel-body">
+          <canvas id="histogramCanvas" width="256" height="60"></canvas>
         </div>
-        <!-- Blur strength control -->
-        <div class="control-row">
-          <label for="blurRadius">Blur strength</label>
-          <input type="range" id="blurRadius" min="0" max="20" step="1" value="8" disabled />
-        </div>
-      </div>
+      </details>
 
-      <div class="panel-section">
-        <h3>Transform</h3>
-        <div class="transform-tools">
-          <button id="rotateLeftBtn" class="btn">Rotate Left</button>
-          <button id="rotateRightBtn" class="btn">Rotate Right</button>
-        </div>
-        <div class="control-row">
-          <label for="rotationSlider">Angle</label>
-          <div class="angle-controls">
-            <input type="range" id="rotationSlider" min="-180" max="180" step="1" value="0" />
-            <input type="number" id="rotationInput" min="-180" max="180" step="1" value="0" />
-            <span>°</span>
+      <details class="panel-section" open>
+        <summary>Filters</summary>
+        <div class="panel-body">
+          <div class="filters">
+            <button onclick="applyNamedFilter('sepia')" class="btn">Sepia</button>
+            <button onclick="applyNamedFilter('vintage')" class="btn">Vintage</button>
+            <button onclick="applyNamedFilter('invert')" class="btn">Invert</button>
+            <button onclick="applyNamedFilter('highcontrast')" class="btn">High Contrast B/W</button>
+            <button onclick="applyNamedFilter('blur')" class="btn">Blur</button>
+            <button id="resetFilterBtn" class="btn subtle">Reset Filter</button>
+          </div>
+          <!-- Blur strength control -->
+          <div class="control-row">
+            <label for="blurRadius">Blur strength</label>
+            <input type="range" id="blurRadius" min="0" max="100" step="1" value="15" disabled />
           </div>
         </div>
-        <div class="transform-tools">
-          <button id="cropModeBtn" class="btn">Crop Mode</button>
-          <button id="applyCropBtn" class="btn" disabled>Apply Crop</button>
-        </div>
-      </div>
+      </details>
 
-      <div class="panel-section">
-        <h3>View</h3>
-        <div class="zoom-controls">
-          <button id="zoomOutBtn" class="btn">−</button>
-          <input type="range" id="zoomSlider" min="0.1" max="4" step="0.05" value="1" />
-          <button id="zoomInBtn" class="btn">+</button>
-          <button id="zoomFitBtn" class="btn subtle" title="Zoom to Fit">Fit</button>
+      <details class="panel-section" open>
+        <summary>Transform</summary>
+        <div class="panel-body">
+          <div class="transform-tools">
+            <button id="rotateLeftBtn" class="btn">Rotate Left</button>
+            <button id="rotateRightBtn" class="btn">Rotate Right</button>
+          </div>
+          <div class="control-row">
+            <label for="rotationSlider">Angle</label>
+            <div class="angle-controls">
+              <input type="range" id="rotationSlider" min="-180" max="180" step="1" value="0" />
+              <input type="number" id="rotationInput" min="-180" max="180" step="1" value="0" />
+              <span>°</span>
+            </div>
+          </div>
+          <div class="transform-tools">
+            <button id="cropModeBtn" class="btn">Crop Mode</button>
+            <button id="applyCropBtn" class="btn" disabled>Apply Crop</button>
+          </div>
         </div>
-      </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>View</summary>
+        <div class="panel-body">
+          <div class="zoom-controls">
+            <button id="zoomOutBtn" class="btn">−</button>
+            <input type="range" id="zoomSlider" min="0.1" max="4" step="0.05" value="1" />
+            <button id="zoomInBtn" class="btn">+</button>
+            <button id="zoomFitBtn" class="btn subtle" title="Zoom to Fit">Fit</button>
+          </div>
+        </div>
+      </details>
+
+      <details class="panel-section" open>
+        <summary>Export</summary>
+        <div class="panel-body">
+          <div class="control-row">
+            <label for="exportFormat">Format</label>
+            <select id="exportFormat">
+              <option value="png" selected>PNG</option>
+              <option value="jpeg">JPEG</option>
+              <option value="webp">WEBP</option>
+            </select>
+          </div>
+          <div class="control-row" id="qualityRow">
+            <label for="exportQuality">Quality</label>
+            <input type="range" id="exportQuality" min="0.1" max="1" step="0.01" value="0.92" disabled />
+          </div>
+        </div>
+      </details>
     </aside>
   </main>
 
