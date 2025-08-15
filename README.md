@@ -2,7 +2,6 @@
 
 A powerful, lightweight web-based image editor built with vanilla JavaScript and HTML5 Canvas. Noetica Studio provides professional-grade image editing capabilities directly in your browser without requiring any plugins or external dependencies.
 
-![Noetica Studio Screenshot](images/screenshot.png)
 
 ## Features
 
@@ -168,10 +167,6 @@ const newValue = parseFloat(newSlider?.value ?? 1);
 3. Commit your changes (`git commit -m 'Add amazing filter'`)
 4. Push to the branch (`git push origin feature/amazing-filter`)
 5. Open a Pull Request
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 
